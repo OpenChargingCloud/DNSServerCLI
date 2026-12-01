@@ -74,6 +74,11 @@ namespace cloud.charging.open.DNSServer
                                                           "families). Not --any, which is the web interface's."),
                 .. NodeUsage.Switch("--no-udp",           "do not answer DNS over UDP."),
                 .. NodeUsage.Switch("--no-tcp",           "do not answer DNS over TCP."),
+                "",
+                .. NodeUsage.Wrap("Under systemd, --systemd-socket writes UDP and TCP of this port and address into the " +
+                                  ".socket unit, and DNS answers on what systemd hands over - see docs/systemd.md.",
+                                  "",
+                                  ""),
                 ""
             ]
 
@@ -131,6 +136,61 @@ namespace cloud.charging.open.DNSServer
         #endregion
 
 
+        #region (private static) DNSPortOf(Rest)
+
+        /// <summary>
+        /// The port DNS answers on, as the name server's own switches say it:
+        /// --dns-port, 53 without it. For the unit --systemd-unit writes, before
+        /// these switches are read for the start, which gives it the capability
+        /// for a port below 1024 - unless a .socket unit binds the port for it.
+        /// One a configuration file says instead is on the machine the unit is
+        /// for, and not known here.
+        /// </summary>
+        /// <param name="Rest">The name server's own switches, as they were typed.</param>
+        private static IPPort? DNSPortOf(IReadOnlyList<String> Rest)
+        {
+
+            for (var i = 0; i + 1 < Rest.Count; i++)
+                if (Rest[i] == "--dns-port" && UInt16.TryParse(Rest[i + 1], out var port) && port > 0)
+                    return IPPort.Parse(port);
+
+            return DNSServerSettings.DefaultDNSPort;
+
+        }
+
+        #endregion
+
+        #region (private static) DNSListensOf(Rest)
+
+        /// <summary>
+        /// The sockets of DNS as lines of the .socket unit --systemd-socket
+        /// writes: ListenDatagram= for UDP and ListenStream= for TCP, on the
+        /// port of --dns-port and the address of --listen - every address
+        /// without it, as DNS listens without it -, and none of what --no-udp
+        /// and --no-tcp switch off. The node takes them by that port.
+        /// </summary>
+        /// <param name="Rest">The name server's own switches, as they were typed.</param>
+        private static IEnumerable<String> DNSListensOf(IReadOnlyList<String> Rest)
+        {
+
+            var port     = DNSPortOf(Rest) ?? DNSServerSettings.DefaultDNSPort;
+            var address  = "";
+
+            for (var i = 0; i + 1 < Rest.Count; i++)
+                if (Rest[i] == "--listen" && DNSServerSettings.TryParseListen(Rest[i + 1], out var listen) && listen is not IPvXAddress)
+                    address = listen.IsIPv6 ? $"[{listen}]:" : $"{listen}:";
+
+            if (!Rest.Contains("--no-udp"))
+                yield return $"ListenDatagram={address}{port}";
+
+            if (!Rest.Contains("--no-tcp"))
+                yield return $"ListenStream={address}{port}";
+
+        }
+
+        #endregion
+
+
         public static async Task<Int32> Main(String[] Arguments)
         {
 
@@ -142,7 +202,7 @@ namespace cloud.charging.open.DNSServer
             // own, as it was typed.
             var arguments = NodeArguments.Parse(Arguments);
 
-            if (arguments.Refused(Usage) is Int32 refused)
+            if (arguments.Refused(Usage, MorePorts: [ DNSPortOf(arguments.Rest) ], MoreListens: DNSListensOf(arguments.Rest)) is Int32 refused)
                 return refused;
 
             IPPort?      dnsPort  = null;
@@ -231,6 +291,10 @@ namespace cloud.charging.open.DNSServer
                                                   UDP     = !noUDP && settings.UDP,
                                                   TCP     = !noTCP && settings.TCP
                                               }
+
+                           // What systemd handed over for the port of DNS -
+                           // dnsservercli.socket, as --systemd-socket writes
+                           // it - the node takes by itself: SystemdSockets.Current.
                        );
             }
             catch (Exception e)

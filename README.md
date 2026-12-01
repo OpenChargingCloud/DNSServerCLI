@@ -67,9 +67,9 @@ password once, on the console.
 Two things may stand in the way of port 53:
 
 * **On Linux**, a port below 1024 takes `CAP_NET_BIND_SERVICE`:
-  `sudo setcap cap_net_bind_service=+ep $(readlink -f $(which dotnet))`, or a
-  systemd unit with `AmbientCapabilities=CAP_NET_BIND_SERVICE` - and
-  systemd-resolved may hold 127.0.0.53:53 already.
+  `sudo setcap cap_net_bind_service=+ep $(readlink -f $(which dotnet))` - or
+  systemd binds it, see [docs/systemd.md](docs/systemd.md) -
+  and systemd-resolved may hold 127.0.0.53:53 already.
 * **On Windows**, the DNS Server role or Internet Connection Sharing hold 53.
 
 A start that cannot have its port ends there and says which switch to give
@@ -92,6 +92,17 @@ dotnet run --project DNSServerCLI -- --dns-port 5353 --listen 127.0.0.1
 and, at its prompt, `aRecords add www.example.org 192.0.2.10` - or on the
 Records page of http://127.0.0.1:2362/; then, from another terminal,
 `dig @127.0.0.1 -p 5353 www.example.org`.
+
+
+### Running it as a service
+
+On Linux it runs under systemd. `DNSServerCLI --systemd-unit` writes the
+service unit. `--systemd-socket` writes the socket unit, which binds port 53
+for it, over UDP and TCP, if you want that. The server tells systemd when it is ready,
+pings the watchdog, and writes the journal with a priority on each line.
+What it keeps goes to `/var/lib/dnsservercli`. The password of the first
+start goes to a file instead of the journal. Installing, updating and
+removing it, step by step: **[docs/systemd.md](docs/systemd.md)**.
 
 
 ### The configuration
