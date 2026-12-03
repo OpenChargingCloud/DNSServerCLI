@@ -78,7 +78,7 @@ Every other switch on the same command line ends up on the unit's
 `ExecStart=` line:
 
 ```
-/opt/dnsservercli/DNSServerCLI --systemd-unit \
+/opt/dnsservercli/cloud.charging.open.DNSServer --systemd-unit \
     --authorize-ssh-key root=/etc/dnsservercli/root.pub \
   | sudo tee /etc/systemd/system/dnsservercli.service
 ```
@@ -100,7 +100,7 @@ hands the sockets to the server. `--systemd-socket` writes the unit. Give it
 the same switches as in step 3:
 
 ```
-/opt/dnsservercli/DNSServerCLI --systemd-socket \
+/opt/dnsservercli/cloud.charging.open.DNSServer --systemd-socket \
   | sudo tee /etc/systemd/system/dnsservercli.socket
 ```
 

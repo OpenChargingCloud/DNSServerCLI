@@ -110,7 +110,7 @@ jobs:
       # arguments parse, it exits 0.
       - name: The DNS server runs (Windows)
         if: runner.os == 'Windows'
-        run: dotnet DNSServerCLI/bin/Release/net11.0/DNSServerCLI.dll --help
+        run: dotnet DNSServerCLI/bin/Release/net11.0/cloud.charging.open.DNSServer.dll --help
 
       - name: Upload test results
         if: ${{ !cancelled() }}

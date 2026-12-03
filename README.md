@@ -96,7 +96,7 @@ Records page of http://127.0.0.1:2362/; then, from another terminal,
 
 ### Running it as a service
 
-On Linux it runs under systemd. `DNSServerCLI --systemd-unit` writes the
+On Linux it runs under systemd. `cloud.charging.open.DNSServer --systemd-unit` writes the
 service unit. `--systemd-socket` writes the socket unit, which binds port 53
 for it, over UDP and TCP, if you want that. The server tells systemd when it is ready,
 pings the watchdog, and writes the journal with a priority on each line.

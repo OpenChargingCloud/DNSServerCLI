@@ -49,7 +49,7 @@ JSON
 
 sed -i "s|SMOKE_KEY|$(cat "$tmp/client.pub")|" "$tmp/configuration.json"
 
-dotnet DNSServerCLI/bin/Release/net11.0/DNSServerCLI.dll \
+dotnet DNSServerCLI/bin/Release/net11.0/cloud.charging.open.DNSServer.dll \
     --port        18362 \
     --ssh-port    22462 \
     --dns-port    15353 \
