@@ -95,6 +95,10 @@ namespace cloud.charging.open.DNSServer
                 .. NodeUsage.Switch("--no-rate-limit",        "disable UDP Response Rate Limiting for this start."),
                 .. NodeUsage.Switch("--rate-limit-slip <n>",  "every <n>-th throttled UDP query gets a truncated (TC=1) slip reply (0 drops all)."),
                 .. NodeUsage.Switch("--max-tcp-connections <n>", "maximum concurrent incoming DNS TCP/DoT connections (0 = unlimited, default 256)."),
+                .. NodeUsage.Switch("--dso / --no-dso",       "enable or disable DNS Stateful Operations (RFC 8490; enabled by default)."),
+                .. NodeUsage.Switch("--dns-push / --no-dns-push", "enable or disable DNS Push Notifications (RFC 8765; enabled by default)."),
+                .. NodeUsage.Switch("--dns-push-over-tcp",    "also allow DNS Push Notifications over plain TCP (RFC 8765 §5 test/local override)."),
+                .. NodeUsage.Switch("--dns-push-proxy / --no-dns-push-proxy", "watch names outside local zones upstream via a shared DNS Push proxy."),
                 "",
                 .. NodeUsage.Wrap("Under systemd, --systemd-socket writes UDP and TCP of this port and address into the " +
                                   ".socket unit, and DNS answers on what systemd hands over - see docs/systemd.md.",
@@ -280,6 +284,10 @@ namespace cloud.charging.open.DNSServer
             Int32?                 rateLimitRPS    = null;
             Int32?                 rateLimitSlip   = null;
             Int32?                 maxTCPConns     = null;
+            Boolean?               dso             = null;
+            Boolean?               dnsPush         = null;
+            Boolean?               dnsPushOverTCP  = null;
+            Boolean?               dnsPushProxy    = null;
 
             var rest = arguments.Rest;
 
@@ -458,6 +466,34 @@ namespace cloud.charging.open.DNSServer
                         maxTCPConns = parsedMaxTCP;
                         break;
 
+                    case "--dso":
+                        dso = true;
+                        break;
+
+                    case "--no-dso":
+                        dso = false;
+                        break;
+
+                    case "--dns-push":
+                        dnsPush = true;
+                        break;
+
+                    case "--no-dns-push":
+                        dnsPush = false;
+                        break;
+
+                    case "--dns-push-over-tcp":
+                        dnsPushOverTCP = true;
+                        break;
+
+                    case "--dns-push-proxy":
+                        dnsPushProxy = true;
+                        break;
+
+                    case "--no-dns-push-proxy":
+                        dnsPushProxy = false;
+                        break;
+
                     default:
                         return NodeArguments.Unknown(rest[i], Usage);
 
@@ -521,6 +557,12 @@ namespace cloud.charging.open.DNSServer
                                                                         ResponsesPerSecond = rateLimitRPS  ?? settings.RateLimit.ResponsesPerSecond,
                                                                         Slip               = rateLimitSlip ?? settings.RateLimit.Slip,
                                                                         MaxTCPConnections  = maxTCPConns   ?? settings.RateLimit.MaxTCPConnections
+                                                                    },
+                                                  DSO             = settings.DSO with {
+                                                                        Enabled     = dso            ?? settings.DSO.Enabled,
+                                                                        Push        = dnsPush        ?? settings.DSO.Push,
+                                                                        PushOverTCP = dnsPushOverTCP ?? settings.DSO.PushOverTCP,
+                                                                        PushProxy   = dnsPushProxy   ?? settings.DSO.PushProxy
                                                                     }
                                               }
 

@@ -100,6 +100,10 @@ instead. Every switch of the name server says for one start what the
 | `--rate-limit <rps>` / `--no-rate-limit` | per-prefix UDP Response Rate Limiting (RRL) in responses per second |
 | `--rate-limit-slip <n>` | send a truncated (`TC=1`) slip reply on every N-th throttled UDP query (`0` drops silently) |
 | `--max-tcp-connections <n>` | cap concurrent incoming TCP and DoT stream connections (`0` unbounded) |
+| `--dso` / `--no-dso` | enable or disable DNS Stateful Operations (RFC 8490; enabled by default) |
+| `--dns-push` / `--no-dns-push` | enable or disable DNS Push Notifications (RFC 8765; enabled by default) |
+| `--dns-push-over-tcp` | also allow DNS Push over plain TCP (RFC 8765 § 5 local/test override) |
+| `--dns-push-proxy` / `--no-dns-push-proxy` | proxy DNS Push subscriptions for external names via the node's upstream DNS client |
 
 For a first try without privileges:
 
@@ -141,6 +145,7 @@ section of the name server, with every key and its default:
     "dot":             { "enabled": false, "port": 853, "certificate": "store" },
     "doh":             { "enabled": false, "port": 443, "path": "/dns-query", "http2": true, "certificate": "store" },
     "rateLimit":       { "enabled": false, "responsesPerSecond": 20, "windowSeconds": 5, "slip": 2, "ipv4PrefixLength": 24, "ipv6PrefixLength": 56, "maxTCPConnections": 256 },
+    "dso":             { "enabled": true, "inactivityTimeout": 15, "keepaliveInterval": 3600, "push": true, "pushOverTCP": false, "pushProxy": false, "maxSubscriptionsPerClient": 100, "maxQueuedChanges": 10000 },
     "records":     [
                      "www.example.org.         600     IN   A          192.0.2.10",
                      "www.example.org.         600     IN   AAAA       2001:db8::10",
@@ -202,7 +207,14 @@ when a local test network resolves `.local` over unicast DNS. `"rateLimit"`
 enables per-prefix UDP Response Rate Limiting (RRL, `/24` IPv4 and `/56` IPv6
 by default, answering every `"slip"`-th throttled UDP packet with `TC=1` so
 legitimate resolvers retry over TCP) and caps concurrent incoming TCP and DoT
-stream connections (`"maxTCPConnections"`).
+stream connections (`"maxTCPConnections"`). `"dso"` configures DNS Stateful
+Operations (RFC 8490) and DNS Push Notifications (RFC 8765): clients connected
+over DoT or DNS-over-SSH (or plain TCP when `"pushOverTCP"` is on) can
+establish DSO sessions and `SUBSCRIBE` to local primary or secondary zone
+records, receiving immediate `PUSH` updates whenever records change or a
+secondary transfers a new serial; with `"pushProxy"` enabled, subscriptions for
+names outside local zones are also watched upstream via a shared
+`DNSPushProxy`.
 
 The zones are those the name server is authoritative for: a name and every
 name below it. Primary zones make their SOA and NS records themselves; only
@@ -269,8 +281,9 @@ servers this node uses itself - the DNS server has:
   `dnsServer linkLocal on|off`,
   `dnsServer dot on|off [<port>] [store|<cert>[,<key>]]`,
   `dnsServer doh on|off [<port>] [<path>] [store|<cert>[,<key>]]`,
-  `dnsServer rateLimit [on|off] [rps=<n>] [slip=<n>] [window=<d>] [maxTcp=<n>]`, and
-  `dnsServer metrics` (detailed breakdown by transport, query type, response code, answering mode and rate limiting);
+  `dnsServer rateLimit [on|off] [rps=<n>] [slip=<n>] [window=<d>] [maxTcp=<n>]`,
+  `dnsServer dso [on|off] [push=on|off] [tcp=on|off] [proxy=on|off] [inactivity=<d>] [keepalive=<d>] [maxSubs=<n>]` (without arguments lists active DSO sessions, live push subscriptions and upstream proxy watches), and
+  `dnsServer metrics` (detailed breakdown by transport, query type, response code, answering mode, rate limiting and DSO/Push);
 * `records [<name>]` - every record, or those of one name, as zone-file lines;
 * `aRecords`, `aaaaRecords`, `txtRecords`, `cnameRecords`, `mxRecords`,
   `srvRecords`, `ptrRecords`, `caaRecords`, `tlsaRecords`, `sshfpRecords`,
@@ -398,6 +411,7 @@ signed in at `/ext/login` - the web interface is drawn from nothing else:
 | `PUT  v1/dnsServer/forward` | `{ "enabled"?, "timeout"?, "serveLinkLocal"? }` - split-horizon upstream forwarding and unicast `.local` serving |
 | `PUT  v1/dnsServer/tls` | `{ "dot"?: { "enabled"?, "port"?, "certificate"? }, "doh"?: { "enabled"?, "port"?, "path"?, "http2"?, "http1Port"?, "certificate"? } }` - DNS over TLS and DNS over HTTPS |
 | `PUT  v1/dnsServer/rateLimit` | `{ "enabled"?, "responsesPerSecond"?, "windowSeconds"?, "slip"?, "ipv4PrefixLength"?, "ipv6PrefixLength"?, "maxTCPConnections"? }` - UDP Response Rate Limiting and TCP/DoT stream concurrency |
+| `PUT  v1/dnsServer/dso` | `{ "enabled"?, "inactivityTimeout"?, "keepaliveInterval"?, "push"?, "pushOverTCP"?, "pushProxy"?, "maxSubscriptionsPerClient"?, "maxQueuedChanges"? }` - DNS Stateful Operations (RFC 8490) and DNS Push Notifications (RFC 8765) |
 | `GET  v1/dnsServer/records` | every record: name, type, class, TTL, data as a zone file writes it, the value it is removed by, and its zone-file line |
 | `ADD    v1/dnsServer/records/{type}` | one record more (`a`, `aaaa`, `txt`, `cname`, `mx`, `srv`, `ptr`, `caa`, `tlsa`, `sshfp`, `svcb` or `https`) |
 | `REMOVE v1/dnsServer/records/{type}` | one exact record (by `"data"` or full fields), matching records by value, or every one of the name and type |
