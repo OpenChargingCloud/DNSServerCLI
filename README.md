@@ -104,6 +104,7 @@ instead. Every switch of the name server says for one start what the
 | `--dns-push` / `--no-dns-push` | enable or disable DNS Push Notifications (RFC 8765; enabled by default) |
 | `--dns-push-over-tcp` | also allow DNS Push over plain TCP (RFC 8765 § 5 local/test override) |
 | `--dns-push-proxy` / `--no-dns-push-proxy` | proxy DNS Push subscriptions for external names via the node's upstream DNS client |
+| `--dnssec-keys <dir>` | directory where authoritative DNSSEC private signing keys are stored (default: `dnssec/` beside `configuration.json`) |
 
 For a first try without privileges:
 
@@ -326,6 +327,11 @@ servers this node uses itself - the DNS server has:
   | `zones transfer <zone> <address\|prefix> ... \| none` | the zone may be transferred to these secondaries from now on, and to nobody else - but by a key |
   | `zones transferKeys <zone> <key> ... \| none` | to a request signed with one of these TSIG keys of `"tsigKeys"` as well |
   | `zones notify <zone> <address[:port]> ... \| none` | these secondaries are told of each new serial |
+| `zones dnssec <zone>` | show online DNSSEC signing status, signature expiry, active keys and copy-pasteable DS records (SHA-256 & SHA-384) |
+| `zones dnssec <zone> on [alg=<alg>] [denial=nsec\|nsec3] [salt=<hex\|none>] [iterations=<n>] [optout=on\|off] [validity=<d>] [resign=<d>] [csk=on\|off]` | enable online DNSSEC signing on a primary zone (ECDSAP256SHA256 / ECDSAP384SHA384 / ED25519 / ED448 / RSASHA256 / RSASHA512, NSEC or NSEC3) |
+| `zones dnssec <zone> off` | disable online DNSSEC signing on a primary zone |
+| `zones dnssec resign <zone>` | force immediate re-signing with fresh RRSIG validity and bumped SOA serial |
+| `zones dnssec rollover <zone> [zsk\|ksk\|all]` | rotate ZSK, KSK, or all active signing keys and re-sign immediately |
 
   `zones` lists with every zone whom it is transferred to, its last transfer -
   or the last refused, and why - and whether each secondary answered its last
@@ -412,6 +418,9 @@ signed in at `/ext/login` - the web interface is drawn from nothing else:
 | `PUT  v1/dnsServer/tls` | `{ "dot"?: { "enabled"?, "port"?, "certificate"? }, "doh"?: { "enabled"?, "port"?, "path"?, "http2"?, "http1Port"?, "certificate"? } }` - DNS over TLS and DNS over HTTPS |
 | `PUT  v1/dnsServer/rateLimit` | `{ "enabled"?, "responsesPerSecond"?, "windowSeconds"?, "slip"?, "ipv4PrefixLength"?, "ipv6PrefixLength"?, "maxTCPConnections"? }` - UDP Response Rate Limiting and TCP/DoT stream concurrency |
 | `PUT  v1/dnsServer/dso` | `{ "enabled"?, "inactivityTimeout"?, "keepaliveInterval"?, "push"?, "pushOverTCP"?, "pushProxy"?, "maxSubscriptionsPerClient"?, "maxQueuedChanges"? }` - DNS Stateful Operations (RFC 8490) and DNS Push Notifications (RFC 8765) |
+| `PUT  v1/dnsServer/zones/dnssec` | `{ "name", "enabled"?, "algorithm"?, "denial"?, "nsec3Iterations"?, "nsec3Salt"?, "nsec3OptOut"?, "signatureValidity"?, "resignBefore"?, "singleKey"? }` - online DNSSEC signing policy for a primary zone |
+| `POST v1/dnsServer/zones/dnssec/resign` | `{ "name" }` - force immediate re-sign of a DNSSEC-enabled primary zone |
+| `POST v1/dnsServer/zones/dnssec/rollover` | `{ "name", "role"?: "zsk" \| "ksk" \| "all" }` - rotate DNSSEC signing key(s) and re-sign immediately |
 | `GET  v1/dnsServer/records` | every record: name, type, class, TTL, data as a zone file writes it, the value it is removed by, and its zone-file line |
 | `ADD    v1/dnsServer/records/{type}` | one record more (`a`, `aaaa`, `txt`, `cname`, `mx`, `srv`, `ptr`, `caa`, `tlsa`, `sshfp`, `svcb` or `https`) |
 | `REMOVE v1/dnsServer/records/{type}` | one exact record (by `"data"` or full fields), matching records by value, or every one of the name and type |

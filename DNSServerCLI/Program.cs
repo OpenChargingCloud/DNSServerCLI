@@ -99,6 +99,7 @@ namespace cloud.charging.open.DNSServer
                 .. NodeUsage.Switch("--dns-push / --no-dns-push", "enable or disable DNS Push Notifications (RFC 8765; enabled by default)."),
                 .. NodeUsage.Switch("--dns-push-over-tcp",    "also allow DNS Push Notifications over plain TCP (RFC 8765 §5 test/local override)."),
                 .. NodeUsage.Switch("--dns-push-proxy / --no-dns-push-proxy", "watch names outside local zones upstream via a shared DNS Push proxy."),
+                .. NodeUsage.Switch("--dnssec-keys <dir>",    "directory where authoritative DNSSEC private signing keys are stored (default: dnssec/ beside configuration.json)."),
                 "",
                 .. NodeUsage.Wrap("Under systemd, --systemd-socket writes UDP and TCP of this port and address into the " +
                                   ".socket unit, and DNS answers on what systemd hands over - see docs/systemd.md.",
@@ -288,6 +289,7 @@ namespace cloud.charging.open.DNSServer
             Boolean?               dnsPush         = null;
             Boolean?               dnsPushOverTCP  = null;
             Boolean?               dnsPushProxy    = null;
+            String?                dnssecKeysDir   = null;
 
             var rest = arguments.Rest;
 
@@ -494,6 +496,15 @@ namespace cloud.charging.open.DNSServer
                         dnsPushProxy = false;
                         break;
 
+                    case "--dnssec-keys":
+                        if (!NodeArguments.TryTakeValue(rest, ref i, out var dnssecDirText) || String.IsNullOrWhiteSpace(dnssecDirText))
+                        {
+                            NodeProgram.Say(Console.Error, "Missing directory path after --dnssec-keys!");
+                            return 2;
+                        }
+                        dnssecKeysDir = dnssecDirText.Trim();
+                        break;
+
                     default:
                         return NodeArguments.Unknown(rest[i], Usage);
 
@@ -558,12 +569,13 @@ namespace cloud.charging.open.DNSServer
                                                                         Slip               = rateLimitSlip ?? settings.RateLimit.Slip,
                                                                         MaxTCPConnections  = maxTCPConns   ?? settings.RateLimit.MaxTCPConnections
                                                                     },
-                                                  DSO             = settings.DSO with {
-                                                                        Enabled     = dso            ?? settings.DSO.Enabled,
-                                                                        Push        = dnsPush        ?? settings.DSO.Push,
-                                                                        PushOverTCP = dnsPushOverTCP ?? settings.DSO.PushOverTCP,
-                                                                        PushProxy   = dnsPushProxy   ?? settings.DSO.PushProxy
-                                                                    }
+                                                  DSO                 = settings.DSO with {
+                                                                            Enabled     = dso            ?? settings.DSO.Enabled,
+                                                                            Push        = dnsPush        ?? settings.DSO.Push,
+                                                                            PushOverTCP = dnsPushOverTCP ?? settings.DSO.PushOverTCP,
+                                                                            PushProxy   = dnsPushProxy   ?? settings.DSO.PushProxy
+                                                                        },
+                                                  DNSSECKeysDirectory = dnssecKeysDir ?? settings.DNSSECKeysDirectory
                                               }
 
                            // What systemd handed over for the port of DNS -
