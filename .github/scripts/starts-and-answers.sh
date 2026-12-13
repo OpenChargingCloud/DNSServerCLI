@@ -15,6 +15,7 @@
 #  * dig must get the A record over UDP and over TCP;
 #  * and the AAAA, the TXT and the CNAME record, each as a zone file writes it;
 #  * the MX and the SRV record, and the PTR record of 192.0.2.10 (dig -x);
+#  * the CAA, TLSA, SSHFP, SVCB and HTTPS records;
 #  * the SOA and NS records the zone example.org. makes;
 #  * NXDOMAIN for a name it has no record of - authoritative, with the
 #    zone's SOA in the authority section (RFC 2308);
@@ -42,7 +43,12 @@ cat > "$tmp/configuration.json" <<'JSON'
                                "ns.example.org.   600 IN A     192.0.2.53",
                                "example.org.      600 IN MX    10 mail.example.org.",
                                "_ocpp._tcp.example.org.  600 IN SRV 0 5 443 csms.example.org.",
-                               "10.2.0.192.in-addr.arpa. 600 IN PTR www.example.org." ],
+                               "10.2.0.192.in-addr.arpa. 600 IN PTR www.example.org.",
+                               "example.org.             600 IN CAA 0 issue \"letsencrypt.org\"",
+                               "_443._tcp.example.org.   600 IN TLSA 3 1 1 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                               "www.example.org.         600 IN SSHFP 4 2 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                               "_dns.example.org.        600 IN SVCB 1 ns.example.org. alpn=\"dot\" port=853",
+                               "example.org.             600 IN HTTPS 1 . alpn=\"h2,h3\"" ],
                  "zones":   [ { "name": "example.org.", "serial": 2026112500, "transfer": [ "127.0.0.1" ] } ],
                  "ssh":     { "clients": [ { "name": "smoke", "keys": [ "SMOKE_KEY" ] } ] } } }
 JSON
@@ -54,6 +60,8 @@ dotnet DNSServerCLI/bin/Release/net11.0/cloud.charging.open.DNSServer.dll \
     --ssh-port    22462 \
     --dns-port    15353 \
     --listen      127.0.0.1 \
+    --rate-limit  100 \
+    --max-tcp-connections 64 \
     --accounts    "$tmp/accounts" \
     --config      "$tmp/configuration.json" \
     --log-file    "$tmp/logs" \
@@ -86,6 +94,11 @@ cname="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 docs.example.org CNAME 
 mx="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 example.org MX 2>/dev/null || true)"
 srv="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 _ocpp._tcp.example.org SRV 2>/dev/null || true)"
 ptr="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 -x 192.0.2.10 2>/dev/null || true)"
+caa="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 example.org CAA 2>/dev/null || true)"
+tlsa="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 _443._tcp.example.org TLSA 2>/dev/null | awk 'NF >= 4 { p=$1" "$2" "$3" "; $1=""; $2=""; $3=""; gsub(/[[:space:]]/, ""); print p tolower($0) }' || true)"
+sshfp="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 www.example.org SSHFP 2>/dev/null | awk 'NF >= 3 { p=$1" "$2" "; $1=""; $2=""; gsub(/[[:space:]]/, ""); print p tolower($0) }' || true)"
+svcb="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 _dns.example.org SVCB 2>/dev/null || true)"
+https_rr="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 example.org HTTPS 2>/dev/null || true)"
 soa="$(dig @127.0.0.1 -p 15353 +short +time=2 +tries=2 example.org SOA 2>/dev/null || true)"
 dig @127.0.0.1 -p 15353 +time=3 +tries=1 +noall +answer example.org AXFR > "$tmp/axfr.txt" 2>/dev/null || true
 axfr_soa="$(awk '$4 == "SOA"' "$tmp/axfr.txt" | wc -l | tr -d ' ')"
@@ -120,6 +133,11 @@ echo "CNAME docs.example.org  -> ${cname:-nothing}"
 echo "MX example.org          -> ${mx:-nothing}"
 echo "SRV _ocpp._tcp          -> ${srv:-nothing}"
 echo "PTR 192.0.2.10          -> ${ptr:-nothing}"
+echo "CAA example.org         -> ${caa:-nothing}"
+echo "TLSA _443._tcp          -> ${tlsa:-nothing}"
+echo "SSHFP www.example.org   -> ${sshfp:-nothing}"
+echo "SVCB _dns.example.org   -> ${svcb:-nothing}"
+echo "HTTPS example.org       -> ${https_rr:-nothing}"
 echo "SOA example.org         -> ${soa:-nothing}"
 echo "AXFR example.org        -> ${axfr_all:-0} records, ${axfr_soa:-0} SOA, www ${axfr_www:-nothing}"
 echo "NS example.org          -> ${ns:-nothing}"
@@ -154,6 +172,17 @@ esac
 [ "$mx"  = "10 mail.example.org." ]        || { echo "DNS did not answer with the MX record."; fault=1; }
 [ "$srv" = "0 5 443 csms.example.org." ]   || { echo "DNS did not answer with the SRV record."; fault=1; }
 [ "$ptr" = www.example.org. ]              || { echo "DNS did not answer with the PTR record of 192.0.2.10."; fault=1; }
+[ "$caa" = '0 issue "letsencrypt.org"' ]   || { echo "DNS did not answer with the CAA record."; fault=1; }
+[ "$tlsa" = "3 1 1 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ] || { echo "DNS did not answer with the TLSA record."; fault=1; }
+[ "$sshfp" = "4 2 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ]  || { echo "DNS did not answer with the SSHFP record."; fault=1; }
+case "$svcb" in
+    "1 ns.example.org."*"alpn="*"dot"*"port=853"*) ;;
+    *) echo "DNS did not answer with the SVCB record."; fault=1 ;;
+esac
+case "$https_rr" in
+    "1 ."*"alpn="*"h2,h3"*) ;;
+    *) echo "DNS did not answer with the HTTPS record."; fault=1 ;;
+esac
 [ "$soa" = "ns.example.org. hostmaster.example.org. 2026112500 86400 7200 1209600 3600" ] || { echo "DNS did not answer with the SOA the zone makes."; fault=1; }
 [ "$ns"  = ns.example.org. ]     || { echo "DNS did not answer with the NS record the zone makes."; fault=1; }
 [ "$axfr_soa" = 2 ] && [ "$axfr_www" = 192.0.2.10 ] || { echo "The zone was not transferred: an AXFR is its SOA, its records, and its SOA again."; cat "$tmp/axfr.txt"; fault=1; }

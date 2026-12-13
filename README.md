@@ -5,17 +5,20 @@
 [![CI](https://github.com/OpenChargingCloud/DNSServerCLI/actions/workflows/ci.yml/badge.svg)](https://github.com/OpenChargingCloud/DNSServerCLI/actions/workflows/ci.yml)
 [![Nightly](https://github.com/OpenChargingCloud/DNSServerCLI/actions/workflows/nightly.yml/badge.svg)](https://github.com/OpenChargingCloud/DNSServerCLI/actions/workflows/nightly.yml)
 
-One name server for a local network: authoritative DNS over UDP, TCP and SSH,
-with a web interface, a JSON API and a prompt - at the console and over SSH -
-until 'quit' or Ctrl+C.
+One name server for a local network: authoritative DNS over UDP, TCP, TLS
+(DoT, RFC 7858), HTTPS (DoH over HTTP/2 and HTTP/1.1, RFC 8484) and SSH - with
+optional split-horizon upstream forwarding - managed from a web interface, a
+JSON API and a prompt at the console and over SSH, until 'quit' or Ctrl+C.
 
 It answers with the records it is given: in its web interface, at its prompt
 (`aRecords add www.lan 192.168.1.10`, `mxRecords add lan 10 mail.lan`,
-`ptrRecords add 192.168.1.10 www.lan`),
+`httpsRecords add lan 1 . alpn="h2,h3"`, `ptrRecords add 192.168.1.10 www.lan`),
 over SSH, or in the `dnsServer` section of its configuration file - and for
 the zones it is given (`zones add lan`) authoritatively, with the SOA and NS
-records it makes for them. Whatever is added or removed is in effect at once
-and written back to that file, so that the next start answers the same.
+records it makes for them. With upstream forwarding switched on (`--forward`),
+names outside its own zones and records are asked of the node's own DNS client.
+Whatever is added or removed is in effect at once and written back to that
+file, so that the next start answers the same.
 
 It is a sibling of [NTSServerCLI](https://github.com/OpenChargingCloud/NTSServerCLI),
 [PKICLI](https://github.com/OpenChargingCloud/PKICLI) and the others, and is
@@ -56,7 +59,9 @@ dotnet build DNSServerCLI.slnx
 dotnet run --project DNSServerCLI
 ```
 
-or `./run.sh`, which takes the same switches. `--help` lists all of them.
+(The compiled executable is `cloud.charging.open.DNSServer` below
+`DNSServerCLI/bin/...`.) `./run.sh` takes the same switches; `--help` lists all
+of them.
 Without a configuration file it answers DNS on port 53, UDP and TCP, on every
 address of both families, with no record at all - and serves its web
 interface, its JSON API, its command line over SSH and DNS over SSH on
@@ -79,9 +84,22 @@ instead. Every switch of the name server says for one start what the
 | switch | |
 |---|---|
 | `--dns-port <n>` | the UDP and TCP port of DNS (53) |
-| `--listen <address>` | where DNS listens (`any`, every address of both families) |
+| `--listen <address>` | where DNS listens (`any` for both families, `0.0.0.0` IPv4 only, `::` IPv6 only, or a single IP) |
 | `--no-udp` | no DNS over UDP |
 | `--no-tcp` | no DNS over TCP |
+| `--serve-link-local` | answer unicast queries for `.local` and link-local reverse names from local zones/records instead of NXDOMAIN (RFC 6762 §22.1) |
+| `--forward` / `--no-forward` | forward names outside local zones and records to the node's upstream DNS client (split-horizon DNS, RFC 8499 §6) |
+| `--forward-timeout <d>` | upstream forwarding query timeout (e.g. `5s`) |
+| `--dot` / `--no-dot` | answer DNS over TLS (DoT, RFC 7858) |
+| `--dot-port <n>` | the TCP port of DoT (853) |
+| `--dot-cert <source>` | `store` (TLS server identity for `'dot'`) or `<fullchain.pem>[,<privkey.pem>]` |
+| `--doh` / `--no-doh` | answer DNS over HTTPS (DoH, RFC 8484; HTTP/2 + HTTP/1.1 via ALPN) |
+| `--doh-port <n>` | the TCP port of DoH (443) |
+| `--doh-path <path>` | the URI path of DoH (`/dns-query`) |
+| `--doh-cert <source>` | `store` (TLS server identity for `'doh'`) or `<fullchain.pem>[,<privkey.pem>]` |
+| `--rate-limit <rps>` / `--no-rate-limit` | per-prefix UDP Response Rate Limiting (RRL) in responses per second |
+| `--rate-limit-slip <n>` | send a truncated (`TC=1`) slip reply on every N-th throttled UDP query (`0` drops silently) |
+| `--max-tcp-connections <n>` | cap concurrent incoming TCP and DoT stream connections (`0` unbounded) |
 
 For a first try without privileges:
 
@@ -113,11 +131,16 @@ section of the name server, with every key and its default:
 ```json
 {
   "dnsServer": {
-    "listen":      "any",
-    "port":        53,
-    "udp":         true,
-    "tcp":         true,
-    "defaultTTL":  3600,
+    "listen":          "any",
+    "port":            53,
+    "udp":             true,
+    "tcp":             true,
+    "defaultTTL":      3600,
+    "serveLinkLocal":  false,
+    "forward":         { "enabled": false },
+    "dot":             { "enabled": false, "port": 853, "certificate": "store" },
+    "doh":             { "enabled": false, "port": 443, "path": "/dns-query", "http2": true, "certificate": "store" },
+    "rateLimit":       { "enabled": false, "responsesPerSecond": 20, "windowSeconds": 5, "slip": 2, "ipv4PrefixLength": 24, "ipv6PrefixLength": 56, "maxTCPConnections": 256 },
     "records":     [
                      "www.example.org.         600     IN   A          192.0.2.10",
                      "www.example.org.         600     IN   AAAA       2001:db8::10",
@@ -125,7 +148,11 @@ section of the name server, with every key and its default:
                      "docs.example.org.        3600    IN   CNAME      www.example.org.",
                      "example.org.             3600    IN   MX         10 mail.example.org.",
                      "_ocpp._tcp.example.org.  3600    IN   SRV        0 5 443 csms.example.org.",
-                     "10.2.0.192.in-addr.arpa. 3600    IN   PTR        www.example.org."
+                     "10.2.0.192.in-addr.arpa. 3600    IN   PTR        www.example.org.",
+                     "example.org.             3600    IN   CAA        0 issue \"letsencrypt.org\"",
+                     "_443._tcp.example.org.   3600    IN   TLSA       3 1 1 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                     "host.example.org.        3600    IN   SSHFP      4 2 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                     "example.org.             3600    IN   HTTPS      1 . alpn=\"h2,h3\""
                    ],
     "zones":       [ {
                      "name":         "example.org.",
@@ -139,6 +166,10 @@ section of the name server, with every key and its default:
                      "transfer":     [ "192.0.2.53", "2001:db8:53::/48" ],
                      "transferKeys": [ "ns2-transfer." ],
                      "notify":       [ "192.0.2.53" ]
+                   }, {
+                     "name":         "mirror.example.org.",
+                     "primaries":    [ "192.0.2.1:53" ],
+                     "primaryKey":   "ns2-transfer."
                    } ],
     "ssh":         {
                      "enabled":  true,
@@ -151,28 +182,60 @@ section of the name server, with every key and its default:
 
 The records are zone-file lines (RFC 1035 § 5.1), each with its name complete,
 as the prompt writes them. That is the one form every type of record has: a
-record the prompt cannot make yet - a CAA, a NAPTR, an SSHFP - can be written into
-the file by hand, and is answered from the next start on. A line that cannot
-be read stops the start with what is wrong in it.
+record the prompt does not have its own command for - such as a NAPTR or DNSKEY -
+can be written into the file by hand, and is answered from the next start on. A
+line that cannot be read, or an unknown key in `"dnsServer"`, stops the start
+with what is wrong in it.
+
+`"dot"` and `"doh"` serve DNS over TLS (RFC 7858, port 853) and DNS over HTTPS
+(RFC 8484, port 443 and `/dns-query`, speaking HTTP/2 and HTTP/1.1 via ALPN).
+Their `"certificate"` is either `"store"` - choosing a `tlsServerIdentity` or
+server key assigned to listener `dot` or `doh` in the node's certificate store -
+or `{ "fullchain": "cert.pem", "privateKey": "key.pem" }`.
+
+`"forward"` enables split-horizon DNS (RFC 8499 § 6): local zones and
+standalone records are answered authoritatively first, and every other name is
+forwarded to the node's own `dnsClient` (configured in the `"dnsClient"`
+section or on the DNS client page). `"serveLinkLocal"` overrides RFC 6762
+§ 22.1's default unicast `NXDOMAIN` for `.local` and link-local reverse names
+when a local test network resolves `.local` over unicast DNS. `"rateLimit"`
+enables per-prefix UDP Response Rate Limiting (RRL, `/24` IPv4 and `/56` IPv6
+by default, answering every `"slip"`-th throttled UDP packet with `TC=1` so
+legitimate resolvers retry over TCP) and caps concurrent incoming TCP and DoT
+stream connections (`"maxTCPConnections"`).
 
 The zones are those the name server is authoritative for: a name and every
-name below it. Their SOA and NS records are made by the server and are not
-among the records. Only `"name"` is needed: the name servers are `ns.` and the
-zone, the hostmaster `hostmaster@` and the zone (RFC 2142 § 7), the timers
-those of RFC 1912 § 2.2, with an hour as the negative TTL (RFC 2308 § 5). The
-serial is YYYYMMDDnn and is counted on by every change of a record in the
-zone. The hostmaster and the timers are changed here, by hand. An SOA, NS or
-CNAME record at the name of a zone stops the start.
+name below it. Primary zones make their SOA and NS records themselves; only
+`"name"` is needed: the name servers are `ns.` and the zone, the hostmaster
+`hostmaster@` and the zone (RFC 2142 § 7), the timers those of RFC 1912 § 2.2,
+with an hour as the negative TTL (RFC 2308 § 5). The serial is YYYYMMDDnn and
+is counted on by every change of a record or SOA parameter in the zone. The
+name servers, hostmaster and timers of a primary zone can be changed at runtime
+from the prompt, the JSON API or the web interface, bumping the serial and
+notifying secondaries at once. An SOA, NS or CNAME record at the name of a
+primary zone stops the start.
 
-A zone has secondaries: other name servers that hold a copy of it. They ask
-for the whole of it - AXFR (RFC 5936), or IXFR (RFC 1995), which this server
+A zone with `"primaries"` is a **secondary zone**: it pulls its SOA and records
+over TCP from one or more primary servers (SOA serial check followed by single-
+or multi-message AXFR, optionally signed and verified with `"primaryKey"` from
+`"tsigKeys"`), schedules refreshes and retries from the transferred SOA timers,
+wakes immediately on an incoming `NOTIFY` (RFC 1996, Opcode 4) from a configured
+primary, persists its transferred snapshot across restarts, refuses local
+record edits inside the zone, and answers `SERVFAIL` (`AA=0`) before its initial
+transfer or once its SOA `expire` timer elapses while primaries remain
+unreachable (RFC 1034 § 4.3.5).
+
+A zone may also serve secondaries of its own: other name servers that ask for
+the whole of it - AXFR (RFC 5936), or IXFR (RFC 1995), which this server
 answers with the SOA alone where the secondary is up to date and with the
 whole zone otherwise - over TCP. `"transfer"` are their addresses and prefixes,
 `"transferKeys"` the TSIG keys (RFC 8945) a request may be signed with instead,
 from whatever address; a zone without either is transferred to nobody, and a
 request from anybody else is REFUSED. A transfer carries the zone's SOA, its
-records, the NS records and the glue of a zone within it, and its SOA again,
-in one message - signed back where it was asked for with a key. `"notify"`
+records, the NS records and the glue of a zone within it, and its SOA again -
+split automatically across multiple 64 KiB DNS messages when a large zone does
+not fit into one (RFC 5936 § 2.2), with chained TSIG MACs and TSIG Timers on
+continuation messages (RFC 8945 § 5.3.1). `"notify"`
 are the secondaries told of each new serial (NOTIFY, RFC 1996) - and of every
 serial at the start - so that they ask now rather than at their next refresh;
 an address, with a port where not 53. `"tsigKeys"` are written by hand, with
@@ -199,12 +262,19 @@ the network.
 Beside every node's commands - `queryDNS` among them, which asks the name
 servers this node uses itself - the DNS server has:
 
-* `dnsServer` - where it listens - UDP, TCP and SSH - how many records of
-  which type it answers with, the zones it is authoritative for, how many DNS
-  clients may ask over SSH, and how much it answered;
+* `dnsServer` - where it listens (UDP, TCP, DoT, DoH and SSH), forwarding and
+  link-local state, how many records of which type it answers with, the zones
+  it is authoritative for, and how much it answered - plus runtime switches:
+  `dnsServer forward on|off [<timeout>|default]`,
+  `dnsServer linkLocal on|off`,
+  `dnsServer dot on|off [<port>] [store|<cert>[,<key>]]`,
+  `dnsServer doh on|off [<port>] [<path>] [store|<cert>[,<key>]]`,
+  `dnsServer rateLimit [on|off] [rps=<n>] [slip=<n>] [window=<d>] [maxTcp=<n>]`, and
+  `dnsServer metrics` (detailed breakdown by transport, query type, response code, answering mode and rate limiting);
 * `records [<name>]` - every record, or those of one name, as zone-file lines;
 * `aRecords`, `aaaaRecords`, `txtRecords`, `cnameRecords`, `mxRecords`,
-  `srvRecords`, `ptrRecords` - the records of one type, each the same way:
+  `srvRecords`, `ptrRecords`, `caaRecords`, `tlsaRecords`, `sshfpRecords`,
+  `svcbRecords`, `httpsRecords` - the records of one type, each the same way:
 
   | | |
   |---|---|
@@ -214,9 +284,14 @@ servers this node uses itself - the DNS server has:
   | `aaaaRecords add <name> <IPv6> [<ttl>]` | the same for an IPv6 address; `2001:db8::10` and `2001:0db8:0:0:0:0:0:10` are one address |
   | `txtRecords add <name> "<text>" [<ttl>]` | the name answers with the text as well: SPF, DMARC, the proof of who holds a domain. A text with spaces is put in double quotes, and within them `\"` is a double quote and `\\` a backslash, as in a zone file (`txtRecords add example.org "say \"hello\""`); one longer than 255 octets is answered in pieces, which a reader puts together again (RFC 7208 § 3.3) |
   | `cnameRecords add <name> <target> [<ttl>]` | the name is an alias of the target |
-  | `mxRecords add <name> <preference> <exchange> [<ttl>]` | the mail of the name is taken by the exchange as well, the lowest preference first (RFC 5321 § 5.1); the exchange is a name with an A or AAAA record, not an address. `mxRecords remove <name> [<exchange>]` |
-  | `srvRecords add <name> <priority> <weight> <port> <target> [<ttl>]` | the service - `_ocpp._tcp.example.org` - is at the target and port as well, the lowest priority first and among those of one priority by weight (RFC 2782). `srvRecords remove <name> [<target>]` |
-  | `ptrRecords add <address\|name> <target> [<ttl>]` | the address points to the name: `ptrRecords add 192.0.2.10 www.example.org` makes `10.2.0.192.in-addr.arpa.`, and an IPv6 address its nibbles below `ip6.arpa.`; a name of its own - DNS-SD's `_http._tcp.example.org` - is taken as it is. `ptrRecords remove <address\|name> [<target>]` |
+  | `mxRecords add <name> <preference> <exchange> [<ttl>]` | the mail of the name is taken by the exchange as well, the lowest preference first (RFC 5321 § 5.1). `mxRecords remove <name> [<preference> <exchange> \| <exchange>]` |
+  | `srvRecords add <name> <priority> <weight> <port> <target> [<ttl>]` | the service - `_ocpp._tcp.example.org` - is at the target and port as well (RFC 2782). `srvRecords remove <name> [<priority> <weight> <port> <target> \| <target>]` |
+  | `ptrRecords add <address\|name> <target> [<ttl>]` | the address points to the name (`192.0.2.10` becomes `10.2.0.192.in-addr.arpa.`). `ptrRecords remove <address\|name> [<target>]` |
+  | `caaRecords add <name> <flags> <tag> "<value>" [<ttl>]` | Certification Authority Authorization policy (RFC 8659), e.g. `caaRecords add example.org 0 issue "letsencrypt.org"` |
+  | `tlsaRecords add <name> <usage> <selector> <matchingType> <hex> [<ttl>]` | DANE TLS certificate or SPKI association (RFC 6698), accepting numbers or mnemonics (`dane-ee`, `spki`, `sha256`) |
+  | `sshfpRecords add <name> <algorithm> <fingerprintType> <hex> [<ttl>]` | SSH host public-key fingerprint (RFC 4255, RFC 7479, RFC 8709), accepting numbers or mnemonics (`ed25519`, `sha256`) |
+  | `svcbRecords add <name> <priority> <target> [<param> ...] [<ttl>]` | general service binding with RFC 9460 SvcParams (e.g. `alpn=dot port=853`) |
+  | `httpsRecords add <name> <priority> <target> [<param> ...] [<ttl>]` | HTTPS service binding with RFC 9460 SvcParams (e.g. `1 . alpn="h2,h3" port=8443`) |
 
   The TTL is a number of seconds, or one with `s`, `m`, `h` or `d` after it
   (`10m`, `1h`); without one, `defaultTTL`. The records of one name and type
@@ -228,8 +303,13 @@ servers this node uses itself - the DNS server has:
   | | |
   |---|---|
   | `zones [<zone>]` | every zone, or one, with its serial, hostmaster, SOA and NS records |
-  | `zones add <zone> [<nameServer> ...]` | the name server is authoritative for the zone from now on; without name servers, `ns.` and the zone. A name server in the zone without an A or AAAA record is said, since a resolver cannot find it |
-  | `zones remove <zone>` | it no longer is; its SOA and NS records go, its records stay (`delete` works as well) |
+  | `zones add <zone> [<nameServer> ...]` | the name server is primary for the zone from now on; without name servers, `ns.` and the zone. A name server in the zone without an A or AAAA record is said, since a resolver cannot find it |
+  | `zones addSecondary <zone> <primary[:port]> ... [key=<tsigKey>]` | add a secondary zone pulled over TCP (AXFR) from one or more primaries, optionally authenticated with a TSIG key |
+  | `zones remove <zone>` | it no longer is; a primary zone's SOA and NS records go while its standalone records stay, a secondary zone's transferred snapshot goes with it (`delete` works as well) |
+  | `zones soa <zone> [hostmaster=<mail>] [refresh=<d>] [retry=<d>] [expire=<d>] [minimum=<d>] [ns=<ns1,ns2>]` | update SOA parameters and/or NS records of a primary zone at runtime, bumping its serial |
+  | `zones nameServers <zone> <ns1> [<ns2> ...]` | replace the authoritative NS records (and SOA MNAME) of a primary zone at runtime |
+  | `zones primaries <zone> <primary[:port]> ... [key=<tsigKey>\|none]` | update the primary servers and TSIG key of a secondary zone and trigger a refresh |
+  | `zones refresh <zone>` | check the primary SOA serial and pull an updated AXFR immediately |
   | `zones transfer <zone> <address\|prefix> ... \| none` | the zone may be transferred to these secondaries from now on, and to nobody else - but by a key |
   | `zones transferKeys <zone> <key> ... \| none` | to a request signed with one of these TSIG keys of `"tsigKeys"` as well |
   | `zones notify <zone> <address[:port]> ... \| none` | these secondaries are told of each new serial |
@@ -277,23 +357,23 @@ every node shows - its configuration, the name and time servers it asks
 itself, the SSH server, the certificate store and the log - the DNS server
 has four pages of its own:
 
-* **Name server** - whether it answers, where (UDP, TCP and SSH), the `dig`
-  line to ask it with, its records by type, its zones, the default TTL, and
-  how much it answered;
+* **Name server** - whether it answers, where (UDP, TCP, DoT, DoH and SSH),
+  split-horizon upstream forwarding and link-local settings, per-prefix UDP
+  Response Rate Limiting and TCP/DoT stream limits, the `dig` line to ask it
+  with, its records by type, its zones, the default TTL, and detailed metrics
+  by transport, query type, response code, answering mode and rate limiting;
 * **Records** - every record, of every type, as the name server answers with
-  it; an A, AAAA, TXT, CNAME, MX, SRV or PTR record added with a form - its
-  type, its name (for a PTR record an address as well), what it answers with,
-  the preference of an MX record and the priority, weight and port of an SRV
-  record, and a TTL where not the default - and removed with a button beside
-  it. Every change is in effect at once and written to the
-  configuration file;
-* **Zones** - every zone the name server is authoritative for, with its serial,
-  hostmaster, name servers and the SOA and NS records it makes, and a name
-  server in it that has no address yet, whom it is transferred to and tells
-  of a new serial, its last transfer and whether its secondaries answered its
-  last NOTIFY; a zone added with a form - its name, and its name servers where
-  not `ns.` and the zone - and removed with a button; and its secondaries set
-  with a form of their own;
+  it; an A, AAAA, TXT, CNAME, MX, SRV, PTR, CAA, TLSA, SSHFP, SVCB or HTTPS
+  record added with a form and removed with a button beside it. Every change is
+  in effect at once and written to the configuration file;
+* **Zones** - every primary and secondary zone, with its role, serial,
+  hostmaster, name servers, SOA timers and records, primary servers and
+  synchronization status (with an on-demand **Refresh now** button for
+  secondaries), whom it is transferred to and tells of a new serial, its last
+  transfer (including multi-message transfer counts) and whether its
+  secondaries answered its last NOTIFY; forms to add primary or secondary
+  zones, edit primary SOA parameters and NS records at runtime, update
+  secondary primary servers, and configure downstream secondaries;
 * **DNS clients** - whether DNS is answered over SSH, where and under which
   host key; every DNS client with the fingerprints of its keys and what it
   asked last, from where and how often, and the accounts that asked; a client
@@ -313,27 +393,38 @@ signed in at `/ext/login` - the web interface is drawn from nothing else:
 
 | | |
 |---|---|
-| `GET  v1/dnsServer` | how the name server stands: where it listens, its records by type, its zones, DNS over SSH, how much it answered |
-| `GET  v1/dnsServer/settings` | the `dnsServer` section as it is in effect |
+| `GET  v1/dnsServer` | how the name server stands: where it listens, DoT, DoH, upstream forwarding, its records by type, its zones, DNS over SSH, how much it answered |
+| `GET  v1/dnsServer/settings` | the `dnsServer` section as it is in effect (with configured `tsigKeys` names and algorithms) |
+| `PUT  v1/dnsServer/forward` | `{ "enabled"?, "timeout"?, "serveLinkLocal"? }` - split-horizon upstream forwarding and unicast `.local` serving |
+| `PUT  v1/dnsServer/tls` | `{ "dot"?: { "enabled"?, "port"?, "certificate"? }, "doh"?: { "enabled"?, "port"?, "path"?, "http2"?, "http1Port"?, "certificate"? } }` - DNS over TLS and DNS over HTTPS |
+| `PUT  v1/dnsServer/rateLimit` | `{ "enabled"?, "responsesPerSecond"?, "windowSeconds"?, "slip"?, "ipv4PrefixLength"?, "ipv6PrefixLength"?, "maxTCPConnections"? }` - UDP Response Rate Limiting and TCP/DoT stream concurrency |
 | `GET  v1/dnsServer/records` | every record: name, type, class, TTL, data as a zone file writes it, the value it is removed by, and its zone-file line |
-| `ADD    v1/dnsServer/records/{type}` | `{ "name", "address" \| "text" \| "target" \| "exchange", its numbers, "ttl"? }` - one record more |
-| `REMOVE v1/dnsServer/records/{type}` | `{ "name", "address" \| "text" \| "target" \| "exchange"? }` - one record, or every one of the name and type, taken away |
-| `GET    v1/dnsServer/zones` | every zone: name, name servers, hostmaster, serial, timers, the SOA and NS records it makes, and a `"note"` on what it lacks |
-| `ADD    v1/dnsServer/zones` | `{ "name", "nameServers"? }` - one zone more |
-| `REMOVE v1/dnsServer/zones` | `{ "name" }` - one zone less; its records stay |
+| `ADD    v1/dnsServer/records/{type}` | one record more (`a`, `aaaa`, `txt`, `cname`, `mx`, `srv`, `ptr`, `caa`, `tlsa`, `sshfp`, `svcb` or `https`) |
+| `REMOVE v1/dnsServer/records/{type}` | one exact record (by `"data"` or full fields), matching records by value, or every one of the name and type |
+| `GET    v1/dnsServer/zones` | every primary and secondary zone: role, name, name servers, hostmaster, serial, timers, primaries, sync status, records and notes |
+| `ADD    v1/dnsServer/zones` | `{ "name", "nameServers"? }` for a primary zone, or `{ "name", "primaries": [...], "primaryKey"? }` for a secondary zone |
+| `REMOVE v1/dnsServer/zones` | `{ "name" }` - one zone less |
+| `PUT    v1/dnsServer/zones/soa` | `{ "name", "nameServers"?, "hostmaster"?, "refresh"?, "retry"?, "expire"?, "minimum"? }` - runtime SOA and NS update for a primary zone |
+| `PUT    v1/dnsServer/zones/primaries` | `{ "name", "primaries", "primaryKey"? }` - update primary servers and TSIG key of a secondary zone |
+| `POST   v1/dnsServer/zones/refresh` | `{ "name" }` - trigger an immediate SOA check / AXFR pull on a secondary zone |
 | `PUT    v1/dnsServer/zones/transfer` | `{ "name", "transfer"?, "transferKeys"?, "notify"? }` - the secondaries of a zone: each list given is the whole of it, each left out stays |
 | `GET    v1/dnsServer/ssh` | DNS over SSH: whether it is on and answered, where, the host key, every DNS client with its keys and what it asked, and the accounts that asked |
 | `PUT    v1/dnsServer/ssh` | `{ "enabled"?, "clients"?: [ { "name", "keys", "enabled" } ] }` - DNS over SSH, and who may ask there, as a whole list |
 
-`{type}` is `a`, `aaaa`, `txt`, `cname`, `mx`, `srv` or `ptr`. A record is
-added with the method `ADD` and taken away with `REMOVE`, at the same path -
-not with a POST, which changes nothing there. A and AAAA records carry an
-`"address"`, TXT records a `"text"` - taken as it is, quotes and spaces
-included - a CNAME the `"target"` it is an alias of, an MX record its
-`"preference"` and `"exchange"`, an SRV record its `"priority"`, `"weight"`,
-`"port"` and `"target"`, and a PTR record the `"target"` it points to, its
-`"name"` an address as well. An MX record is removed by its `"exchange"`, an
-SRV or PTR record by its `"target"`:
+`{type}` is `a`, `aaaa`, `txt`, `cname`, `mx`, `srv`, `ptr`, `caa`, `tlsa`,
+`sshfp`, `svcb` or `https`. A record is added with the method `ADD` and taken
+away with `REMOVE`, at the same path - not with a POST, which changes nothing
+there. A and AAAA records carry an `"address"`, TXT records a `"text"` - taken
+as it is, quotes and spaces included - a CNAME the `"target"` it is an alias
+of, an MX record its `"preference"` and `"exchange"`, an SRV record its
+`"priority"`, `"weight"`, `"port"` and `"target"`, a PTR record the `"target"`
+it points to (its `"name"` an address as well), a CAA record `"flags"`, `"tag"`
+and `"value"`, a TLSA record `"usage"`, `"selector"`, `"matchingType"` and
+`"certificateAssociationData"`, an SSHFP record `"algorithm"`,
+`"fingerprintType"` and `"fingerprint"`, and an SVCB or HTTPS record
+`"priority"`, `"target"` and `"params"`. Multi-valued records can be removed
+individually by their exact `"data"` or full fields, by their target/exchange,
+or all at once by `"name"` alone:
 
 ```
 curl -X ADD    -b cookies -H "Content-Type: application/json" -d '{ "name": "www.lan", "address": "192.168.1.10" }' http://127.0.0.1:2362/api/v1/dnsServer/records/a
@@ -364,7 +455,7 @@ DNS clients, and `dnsclient`, an account that asks over SSH and nothing else.
 | | |
 |---|---|
 | `DNSServerCLI/` | the command line: the name server's own switches, and its lines of what the console says at a start |
-| `libs/DNSServer/` | the DNS server itself - its settings, its records and zones, Hermod's server around them, DNS over SSH and its clients, its JSON API, what can be typed at it (`dnsServer`, `records`, `aRecords`, `aaaaRecords`, `txtRecords`, `cnameRecords`, `mxRecords`, `srvRecords`, `ptrRecords`, `zones`, `dnsClients`) - and its tests |
+| `libs/DNSServer/` | the DNS server itself - its settings, its records, primary and secondary zones, multi-message AXFR and NOTIFY, UDP RRL and metrics, Hermod's server around them, DNS over SSH and its clients, its JSON API, what can be typed at it (`dnsServer`, `records`, `aRecords`, `aaaaRecords`, `txtRecords`, `cnameRecords`, `mxRecords`, `srvRecords`, `ptrRecords`, `caaRecords`, `tlsaRecords`, `sshfpRecords`, `svcbRecords`, `httpsRecords`, `zones`, `dnsClients`) - and its tests |
 | `libs/DNSServer/DNSServer/Frontend/` | the web interface: TypeScript and SCSS, bundled by webpack |
 | `libs/WWCP_Node/` | what every one of these programs shares: the configuration file, the log, name resolution and the time, the certificate store, who may sign in, the command line over SSH, and the switches, the usage and the banner every node has |
 | `libs/WWCP_Core/` | of WWCP Core only WWCP_CoreData, which WWCP_Node builds on |
@@ -430,7 +521,6 @@ library at its newest commit, to say what advancing them would cost.
 This software is Open Source under the **Affero GPL 3.0 license**.
 We appreciate your participation in this ongoing project, and your help to
 improve it and the e-mobility ICT in general. If you find bugs, want to
-request a feature or send us a pull request, feel free to use the normal
-GitHub features to do so. For this please read the Contributor License
-Agreement carefully and send us a signed copy or use a similar free and
-open license.
+request a feature or send us a pull request under the Affero GPL 3.0 (or a
+compatible free and open-source license), feel free to use GitHub issues and
+pull requests.

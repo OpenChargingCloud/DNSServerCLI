@@ -18,6 +18,7 @@
 #region Usings
 
 using org.GraphDefined.Vanaheimr.Hermod;
+using org.GraphDefined.Vanaheimr.Hermod.HTTP;
 
 using cloud.charging.open.protocols.WWCP.Node;
 using cloud.charging.open.protocols.WWCP.Node.CommandLine;
@@ -61,19 +62,39 @@ namespace cloud.charging.open.DNSServer
                                    "it answers on the standard port with no record at all; the \"dnsServer\" section says otherwise - " +
                                    "see the README.",
             CertificateKinds:      DNSServerNode.CertificateKinds,
-            Synopsis:              [ "[--dns-port <n>]", "[--listen <address>]", "[--no-udp | --no-tcp]" ],
+            Synopsis:              [ "[--dns-port <n>]", "[--listen <address>]", "[--no-udp | --no-tcp]", "[--dot]", "[--doh]", "[--forward]" ],
             AfterTheWebInterface: [
-                .. NodeUsage.Wrap("The name server - each of these says for this start what the \"dnsServer\" section of the " +
-                                  "configuration file says for every start:",
+                .. NodeUsage.Wrap("The name server (compiled executable: cloud.charging.open.DNSServer) - each of these says for this start what " +
+                                  "the \"dnsServer\" section of the configuration file says for every start:",
                                   "",
                                   ""),
-                .. NodeUsage.Switch("--dns-port <n>",     $"the UDP and TCP port of DNS (default: {DNSServerSettings.DefaultDNSPort}). " +
-                                                          "On Linux a port below 1024 takes CAP_NET_BIND_SERVICE; on Windows the DNS " +
-                                                          "Client or ICS may hold 53 on some addresses."),
-                .. NodeUsage.Switch("--listen <address>", "the address DNS listens on (default: \"any\", every address of both " +
-                                                          "families). Not --any, which is the web interface's."),
-                .. NodeUsage.Switch("--no-udp",           "do not answer DNS over UDP."),
-                .. NodeUsage.Switch("--no-tcp",           "do not answer DNS over TCP."),
+                .. NodeUsage.Switch("--dns-port <n>",         $"the UDP and TCP port of DNS (default: {DNSServerSettings.DefaultDNSPort}). " +
+                                                              "On Linux a port below 1024 takes CAP_NET_BIND_SERVICE; on Windows the DNS " +
+                                                              "Client or ICS may hold 53 on some addresses."),
+                .. NodeUsage.Switch("--listen <address>",     "the address DNS listens on (default: \"any\", every address of both " +
+                                                              "families; \"::\" for IPv6 only, \"0.0.0.0\" for IPv4 only). Not --any, " +
+                                                              "which is the web interface's."),
+                .. NodeUsage.Switch("--no-udp",               "do not answer DNS over UDP."),
+                .. NodeUsage.Switch("--no-tcp",               "do not answer DNS over TCP."),
+                .. NodeUsage.Switch("--serve-link-local",     "answer unicast queries for .local and link-local reverse names from the " +
+                                                              "configured zones and records instead of NXDOMAIN (RFC 6762 §22.1)."),
+                .. NodeUsage.Switch("--forward",              "forward queries for names outside this server's zones and records to the " +
+                                                              "node's upstream DNS client (split-horizon DNS, RFC 8499 §6)."),
+                .. NodeUsage.Switch("--no-forward",           "answer only this server's own zones and records, even if \"forward\" is on."),
+                .. NodeUsage.Switch("--forward-timeout <d>",  "how long upstream forwarding waits for an answer (e.g. 5s)."),
+                .. NodeUsage.Switch("--dot / --no-dot",       $"answer DNS over TLS (DoT, RFC 7858; default port: {DNSDoTSettings.DefaultPort})."),
+                .. NodeUsage.Switch("--dot-port <n>",         $"the TCP port of DNS over TLS (default: {DNSDoTSettings.DefaultPort})."),
+                .. NodeUsage.Switch("--dot-cert <source>",    "the certificate for DoT: \"store\" (a TLS server identity for 'dot') or " +
+                                                              "<fullchain.pem>[,<privkey.pem>]."),
+                .. NodeUsage.Switch("--doh / --no-doh",       $"answer DNS over HTTPS (DoH, RFC 8484; default port: {DNSDoHSettings.DefaultPort})."),
+                .. NodeUsage.Switch("--doh-port <n>",         $"the TCP port of DNS over HTTPS (default: {DNSDoHSettings.DefaultPort})."),
+                .. NodeUsage.Switch("--doh-path <path>",      $"the URI path of DNS over HTTPS (default: {DNSDoHSettings.DefaultPath})."),
+                .. NodeUsage.Switch("--doh-cert <source>",    "the certificate for DoH: \"store\" (a TLS server identity for 'doh') or " +
+                                                              "<fullchain.pem>[,<privkey.pem>]."),
+                .. NodeUsage.Switch("--rate-limit <rps>",     "enable per-prefix UDP Response Rate Limiting (RRL) at <rps> responses/s."),
+                .. NodeUsage.Switch("--no-rate-limit",        "disable UDP Response Rate Limiting for this start."),
+                .. NodeUsage.Switch("--rate-limit-slip <n>",  "every <n>-th throttled UDP query gets a truncated (TC=1) slip reply (0 drops all)."),
+                .. NodeUsage.Switch("--max-tcp-connections <n>", "maximum concurrent incoming DNS TCP/DoT connections (0 = unlimited, default 256)."),
                 "",
                 .. NodeUsage.Wrap("Under systemd, --systemd-socket writes UDP and TCP of this port and address into the " +
                                   ".socket unit, and DNS answers on what systemd hands over - see docs/systemd.md.",
@@ -97,13 +118,21 @@ namespace cloud.charging.open.DNSServer
             => Problem.Whose == DNSServerNode.DNSUDPPort || Problem.Whose == DNSServerNode.DNSTCPPort
                    ? "Stop whatever has it - another name server, dnsmasq, systemd-resolved on Linux, the DNS server or ICS on " +
                      "Windows - or give DNS another port with --dns-port <number>, or one address with --listen <address>."
-                   : null;
+                   : Problem.Whose == DNSServerNode.DNSDOTPort
+                         ? "Stop whatever holds the DoT port, or choose another with --dot-port <number>."
+                         : Problem.Whose == DNSServerNode.DNSDOHPort
+                               ? "Stop whatever holds the DoH port (e.g. another HTTPS server on 443), or choose another with --doh-port <number>."
+                               : null;
 
         private static String? SwitchOf(PortUnavailableException Problem)
 
             => Problem.Whose == DNSServerNode.DNSUDPPort || Problem.Whose == DNSServerNode.DNSTCPPort
                    ? "--dns-port"
-                   : null;
+                   : Problem.Whose == DNSServerNode.DNSDOTPort
+                         ? "--dot-port"
+                         : Problem.Whose == DNSServerNode.DNSDOHPort
+                               ? "--doh-port"
+                               : null;
 
         #endregion
 
@@ -131,6 +160,9 @@ namespace cloud.charging.open.DNSServer
                                                                                             OrderBy (group  => group.Key.ToString()).
                                                                                             Select  (group  => $"{group.Count()} {group.Key}")));
 
+            if (Node.Settings.Forward.Enabled)
+                yield return ("forwarding", "enabled - names outside local zones and records are asked upstream");
+
         }
 
         #endregion
@@ -146,7 +178,6 @@ namespace cloud.charging.open.DNSServer
         /// One a configuration file says instead is on the machine the unit is
         /// for, and not known here.
         /// </summary>
-        /// <param name="Rest">The name server's own switches, as they were typed.</param>
         private static IPPort? DNSPortOf(IReadOnlyList<String> Rest)
         {
 
@@ -155,6 +186,32 @@ namespace cloud.charging.open.DNSServer
                     return IPPort.Parse(port);
 
             return DNSServerSettings.DefaultDNSPort;
+
+        }
+
+        private static IEnumerable<IPPort?> PortsOf(IReadOnlyList<String> Rest)
+        {
+
+            if (!(Rest.Contains("--no-udp") && Rest.Contains("--no-tcp")))
+                yield return DNSPortOf(Rest);
+
+            if (Rest.Contains("--dot") && !Rest.Contains("--no-dot"))
+            {
+                IPPort dotPort = DNSDoTSettings.DefaultPort;
+                for (var i = 0; i + 1 < Rest.Count; i++)
+                    if (Rest[i] == "--dot-port" && UInt16.TryParse(Rest[i + 1], out var p) && p > 0)
+                        dotPort = IPPort.Parse(p);
+                yield return dotPort;
+            }
+
+            if (Rest.Contains("--doh") && !Rest.Contains("--no-doh"))
+            {
+                IPPort dohPort = DNSDoHSettings.DefaultPort;
+                for (var i = 0; i + 1 < Rest.Count; i++)
+                    if (Rest[i] == "--doh-port" && UInt16.TryParse(Rest[i + 1], out var p) && p > 0)
+                        dohPort = IPPort.Parse(p);
+                yield return dohPort;
+            }
 
         }
 
@@ -178,7 +235,7 @@ namespace cloud.charging.open.DNSServer
 
             for (var i = 0; i + 1 < Rest.Count; i++)
                 if (Rest[i] == "--listen" && DNSServerSettings.TryParseListen(Rest[i + 1], out var listen) && listen is not IPvXAddress)
-                    address = listen.IsIPv6 ? $"[{listen}]:" : $"{listen}:";
+                    address = listen.IsIPv6 ? $"[{DNSServerSettings.TextOf(listen)}]:" : $"{DNSServerSettings.TextOf(listen)}:";
 
             if (!Rest.Contains("--no-udp"))
                 yield return $"ListenDatagram={address}{port}";
@@ -202,13 +259,27 @@ namespace cloud.charging.open.DNSServer
             // own, as it was typed.
             var arguments = NodeArguments.Parse(Arguments);
 
-            if (arguments.Refused(Usage, MorePorts: [ DNSPortOf(arguments.Rest) ], MoreListens: DNSListensOf(arguments.Rest)) is Int32 refused)
+            if (arguments.Refused(Usage, MorePorts: [ .. PortsOf(arguments.Rest) ], MoreListens: DNSListensOf(arguments.Rest)) is Int32 refused)
                 return refused;
 
-            IPPort?      dnsPort  = null;
-            IPAddress?   listen   = null;
-            var          noUDP    = false;
-            var          noTCP    = false;
+            IPPort?                dnsPort         = null;
+            IPAddress?             listen          = null;
+            var                    noUDP           = false;
+            var                    noTCP           = false;
+            Boolean?               serveLinkLocal  = null;
+            Boolean?               forward         = null;
+            TimeSpan?              forwardTimeout  = null;
+            Boolean?               dot             = null;
+            IPPort?                dotPort         = null;
+            WebCertificateSource?  dotCert         = null;
+            Boolean?               doh             = null;
+            IPPort?                dohPort         = null;
+            HTTPPath?              dohPath         = null;
+            WebCertificateSource?  dohCert         = null;
+            Boolean?               rateLimit       = null;
+            Int32?                 rateLimitRPS    = null;
+            Int32?                 rateLimitSlip   = null;
+            Int32?                 maxTCPConns     = null;
 
             var rest = arguments.Rest;
 
@@ -248,15 +319,154 @@ namespace cloud.charging.open.DNSServer
                         noTCP = true;
                         break;
 
+                    case "--serve-link-local":
+                        serveLinkLocal = true;
+                        break;
+
+                    case "--no-serve-link-local":
+                        serveLinkLocal = false;
+                        break;
+
+                    case "--forward":
+                        forward = true;
+                        break;
+
+                    case "--no-forward":
+                        forward = false;
+                        break;
+
+                    case "--forward-timeout":
+                        if (!NodeArguments.TryTakeValue(rest, ref i, out var timeoutText) ||
+                            !DNSServerSettings.TryParseTTL(timeoutText, out var parsedTimeout) ||
+                            parsedTimeout <= TimeSpan.Zero ||
+                            parsedTimeout > TimeSpan.FromMinutes(5))
+                        {
+                            NodeProgram.Say(Console.Error, "Missing or invalid duration after --forward-timeout (e.g. 5s, up to 5m)!");
+                            return 2;
+                        }
+                        forwardTimeout = parsedTimeout;
+                        break;
+
+                    case "--dot":
+                        dot = true;
+                        break;
+
+                    case "--no-dot":
+                        dot = false;
+                        break;
+
+                    case "--dot-port":
+                        if (i + 1 < rest.Count && UInt16.TryParse(rest[i + 1], out var parsedDoTPort) && parsedDoTPort > 0)
+                        {
+                            dotPort = IPPort.Parse(parsedDoTPort);
+                            i++;
+                        }
+                        else
+                        {
+                            NodeProgram.Say(Console.Error, "Missing or invalid port number after --dot-port!");
+                            return 2;
+                        }
+                        break;
+
+                    case "--dot-cert":
+                        if (!NodeArguments.TryTakeValue(rest, ref i, out var dotCertText) ||
+                            !DNSServerSettings.TryParseCertificateArgument(dotCertText, out var parsedDoTCert))
+                        {
+                            NodeProgram.Say(Console.Error, "Missing or invalid certificate source after --dot-cert ('store' or '<fullchain.pem>[,<privkey.pem>]')!");
+                            return 2;
+                        }
+                        dotCert = parsedDoTCert;
+                        break;
+
+                    case "--doh":
+                        doh = true;
+                        break;
+
+                    case "--no-doh":
+                        doh = false;
+                        break;
+
+                    case "--doh-port":
+                        if (i + 1 < rest.Count && UInt16.TryParse(rest[i + 1], out var parsedDoHPort) && parsedDoHPort > 0)
+                        {
+                            dohPort = IPPort.Parse(parsedDoHPort);
+                            i++;
+                        }
+                        else
+                        {
+                            NodeProgram.Say(Console.Error, "Missing or invalid port number after --doh-port!");
+                            return 2;
+                        }
+                        break;
+
+                    case "--doh-path":
+                        if (!NodeArguments.TryTakeValue(rest, ref i, out var dohPathText) ||
+                            !dohPathText.StartsWith('/') ||
+                            dohPathText.Any(Char.IsWhiteSpace))
+                        {
+                            NodeProgram.Say(Console.Error, "Missing or invalid URI path after --doh-path (must begin with '/', e.g. /dns-query)!");
+                            return 2;
+                        }
+                        dohPath = HTTPPath.Parse(dohPathText);
+                        break;
+
+                    case "--doh-cert":
+                        if (!NodeArguments.TryTakeValue(rest, ref i, out var dohCertText) ||
+                            !DNSServerSettings.TryParseCertificateArgument(dohCertText, out var parsedDoHCert))
+                        {
+                            NodeProgram.Say(Console.Error, "Missing or invalid certificate source after --doh-cert ('store' or '<fullchain.pem>[,<privkey.pem>]')!");
+                            return 2;
+                        }
+                        dohCert = parsedDoHCert;
+                        break;
+
+                    case "--rate-limit":
+                        if (!NodeArguments.TryTakeValue(rest, ref i, out var rpsText) ||
+                            !Int32.TryParse(rpsText, out var parsedRPS) ||
+                            parsedRPS is < 1 or > 1000000)
+                        {
+                            NodeProgram.Say(Console.Error, "Missing or invalid responses-per-second number (1..1000000) after --rate-limit!");
+                            return 2;
+                        }
+                        rateLimit    = true;
+                        rateLimitRPS = parsedRPS;
+                        break;
+
+                    case "--no-rate-limit":
+                        rateLimit = false;
+                        break;
+
+                    case "--rate-limit-slip":
+                        if (!NodeArguments.TryTakeValue(rest, ref i, out var slipText) ||
+                            !Int32.TryParse(slipText, out var parsedSlip) ||
+                            parsedSlip is < 0 or > 1000)
+                        {
+                            NodeProgram.Say(Console.Error, "Missing or invalid slip count (0..1000) after --rate-limit-slip!");
+                            return 2;
+                        }
+                        rateLimitSlip = parsedSlip;
+                        break;
+
+                    case "--max-tcp-connections":
+                        if (!NodeArguments.TryTakeValue(rest, ref i, out var maxTcpText) ||
+                            !Int32.TryParse(maxTcpText, out var parsedMaxTCP) ||
+                            parsedMaxTCP is < 0 or > 65535)
+                        {
+                            NodeProgram.Say(Console.Error, "Missing or invalid connection count (0..65535) after --max-tcp-connections!");
+                            return 2;
+                        }
+                        maxTCPConns = parsedMaxTCP;
+                        break;
+
                     default:
                         return NodeArguments.Unknown(rest[i], Usage);
 
                 }
             }
 
-            if (noUDP && noTCP)
+            if (noUDP && noTCP && dot != true && doh != true)
             {
-                NodeProgram.Say(Console.Error, "--no-udp and --no-tcp together leave DNS answered nowhere!");
+                NodeProgram.Say(Console.Error, "--no-udp and --no-tcp together without --dot or --doh leave DNS answered nowhere!");
                 return 2;
             }
 
@@ -286,10 +496,32 @@ namespace cloud.charging.open.DNSServer
                            // The switches of this start, over the "dnsServer"
                            // section: for this start only, never written back.
                            CommandLine:       settings => settings with {
-                                                  Port    = dnsPort ?? settings.Port,
-                                                  Listen  = listen  ?? settings.Listen,
-                                                  UDP     = !noUDP && settings.UDP,
-                                                  TCP     = !noTCP && settings.TCP
+                                                  Port            = dnsPort        ?? settings.Port,
+                                                  Listen          = listen         ?? settings.Listen,
+                                                  UDP             = !noUDP && settings.UDP,
+                                                  TCP             = !noTCP && settings.TCP,
+                                                  ServeLinkLocal  = serveLinkLocal ?? settings.ServeLinkLocal,
+                                                  Forward         = settings.Forward with {
+                                                                        Enabled = forward        ?? settings.Forward.Enabled,
+                                                                        Timeout = forwardTimeout ?? settings.Forward.Timeout
+                                                                    },
+                                                  DoT             = settings.DoT with {
+                                                                        Enabled     = dot     ?? settings.DoT.Enabled,
+                                                                        Port        = dotPort ?? settings.DoT.Port,
+                                                                        Certificate = dotCert ?? settings.DoT.Certificate
+                                                                    },
+                                                  DoH             = settings.DoH with {
+                                                                        Enabled     = doh     ?? settings.DoH.Enabled,
+                                                                        Port        = dohPort ?? settings.DoH.Port,
+                                                                        Path        = dohPath ?? settings.DoH.Path,
+                                                                        Certificate = dohCert ?? settings.DoH.Certificate
+                                                                    },
+                                                  RateLimit       = settings.RateLimit with {
+                                                                        Enabled            = rateLimit     ?? settings.RateLimit.Enabled,
+                                                                        ResponsesPerSecond = rateLimitRPS  ?? settings.RateLimit.ResponsesPerSecond,
+                                                                        Slip               = rateLimitSlip ?? settings.RateLimit.Slip,
+                                                                        MaxTCPConnections  = maxTCPConns   ?? settings.RateLimit.MaxTCPConnections
+                                                                    }
                                               }
 
                            // What systemd handed over for the port of DNS -

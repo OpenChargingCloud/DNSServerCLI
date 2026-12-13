@@ -10,6 +10,7 @@ git pull --ff-only
 git submodule update --init --recursive
 git submodule foreach git checkout master
 git submodule foreach git pull
-# Nothing but .NET: there is no frontend to build yet.
+# The .NET build runs npm ci and npm run build for the web interface whenever
+# its inputs changed, and embeds the bundle into DNSServer.dll.
 #dotnet build DNSServerCLI.slnx --configuration Release
 dotnet build DNSServerCLI.slnx

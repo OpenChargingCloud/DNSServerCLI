@@ -84,9 +84,11 @@ Every other switch on the same command line ends up on the unit's
 ```
 
 `--any` serves the web interface and SSH on every address of the machine, not
-only on 127.0.0.1. `--dns-port`, `--listen`, `--no-udp` and `--no-tcp` work as
-at a terminal. Look at the unit before you go on. The comments at its top say
-the same as this page, in short.
+only on 127.0.0.1. `--dns-port`, `--listen`, `--no-udp`, `--no-tcp`, `--dot`,
+`--doh`, `--forward`, `--rate-limit` and `--max-tcp-connections` work as at a
+terminal; when `--dot` (port 853) or `--doh` (port 443) uses a port below 1024,
+`--systemd-unit` grants `CAP_NET_BIND_SERVICE` automatically. Look at the unit
+before you go on. The comments at its top say the same as this page, in short.
 
 To turn the watchdog on, uncomment `WatchdogSec=30s` in the unit.
 
