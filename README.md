@@ -485,6 +485,7 @@ DNS clients, and `dnsclient`, an account that asks over SSH and nothing else.
 | `libs/Hermod/` | the network below all of them: HTTP, TLS, SSH and DNS |
 | `libs/Norn/` | NTS and NTP, with which the node checks its clock |
 | `libs/Styx/`, `libs/Urdr/` | the basics below that, and time stamps (RFC 3161) |
+| `libs/MetrologicalCBOR.NET/`, `libs/COSE.NET/`, `libs/TOTP.NET/` | what Styx, WWCP_Core and Hermod need beside them: CBOR with units, signatures, one-time passwords |
 | `.github/workflows/` | what runs on every push, and what runs at night |
 | `.github/scripts/` | the start both of them make: the server asked for its web interface, its JSON API, SSH, and DNS over UDP, TCP and SSH |
 

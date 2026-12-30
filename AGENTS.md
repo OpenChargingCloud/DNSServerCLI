@@ -22,8 +22,9 @@ submodules** under `libs/`; this repository mostly pins their commits
 | `libs/Hermod/` | HTTP, TLS, SSH and DNS on the wire |
 | `libs/Norn/` | NTS / NTP |
 | `libs/Styx/`, `libs/Urdr/` | basics, RFC 3161 time stamps |
+| `libs/MetrologicalCBOR.NET/`, `libs/COSE.NET/`, `libs/TOTP.NET/` | what Styx, WWCP_Core and Hermod need beside them: CBOR with units, signatures, one-time passwords |
 | `libs/WWCP_Core/` | only `WWCP_CoreData` is part of the solution |
-| `Directory.Build.props` | stamps every assembly with its git repository and commit (`-dirty` if the tree has changes); byte-identical across the family's repositories - do not specialise it |
+| `Directory.Build.props` | stamps every assembly with its git repository and commit (`-dirty` if the tree has changes); that part is the same across the family's repositories. `MetrologicalCBORProject` above it is this repository's own: COSE.NET carries a MetrologicalCBOR.NET of its own, and the property has every project build the one in `libs/` instead. Keep it: two copies are two types that do not match |
 | `.github/workflows/ci.yml` | every push: build, frontend checks, WWCP_Node and DNSServer tests, a real start (Debian) / `--help` (Windows) |
 | `.github/workflows/nightly.yml` | all tests of all libraries at the pinned gitlinks, then again with every submodule at its tip |
 | `.github/scripts/starts-and-answers.sh` | the start CI and the nightly make, asked over HTTP, SSH and `dig` |
